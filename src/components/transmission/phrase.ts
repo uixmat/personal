@@ -1,6 +1,6 @@
 import type { Field } from "./engine";
 import {
-  geistFamily,
+  sansFamily,
   placeDust,
   sampleIcon,
   sampleText,
@@ -15,8 +15,8 @@ export function widthAt(text: string, size: number, weight: number) {
   if (!measure) {
     return text.length * size * 0.5;
   }
-  measure.font = `${weight} ${size}px ${geistFamily()}`;
-  measure.letterSpacing = `${-0.035 * size}px`;
+  measure.font = `${weight} ${size}px ${sansFamily()}`;
+  measure.letterSpacing = `${-0.005 * size}px`;
   return measure.measureText(text).width;
 }
 

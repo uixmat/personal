@@ -6,9 +6,9 @@ export interface Sample {
   xy: Float32Array;
 }
 
-export function geistFamily() {
+export function sansFamily() {
   const value = getComputedStyle(document.documentElement)
-    .getPropertyValue("--font-geist-sans")
+    .getPropertyValue("--font-cal-sans")
     .trim();
   return value || "system-ui, sans-serif";
 }
@@ -89,7 +89,7 @@ export interface TextOptions {
   weight?: number;
 }
 
-/** Rasterise centred Geist type and sample it into points. */
+/** Rasterise centred Cal Sans type and sample it into points. */
 export function sampleText(options: TextOptions): Sample {
   const {
     blocks,
@@ -102,10 +102,10 @@ export function sampleText(options: TextOptions): Sample {
     weight = 560,
     leading = 1.08,
     jitter = true,
-    tracking = -0.035,
+    tracking = -0.005,
   } = options;
   const ctx = makeCanvas(w, h);
-  ctx.font = `${weight} ${size}px ${geistFamily()}`;
+  ctx.font = `${weight} ${size}px ${sansFamily()}`;
   ctx.letterSpacing = `${tracking * size}px`;
   ctx.fillStyle = "#fff";
   ctx.textAlign = "center";

@@ -1,8 +1,11 @@
 "use client";
 
+import { siGithub, siInstagram, siStrava, siX } from "simple-icons";
 import { useEffect, useRef, useState } from "react";
+import { site } from "@/lib/site";
 import type { Receiver } from "./audio";
 import { RESTING } from "./content";
+import { SignalText } from "./signal-text";
 
 const NOISE_CHARS = "▚▞░▒/\\|-_=+<>01";
 
@@ -147,7 +150,7 @@ export function Resting({
     >
       <div className="w-full max-w-[34rem]">
         <div
-          className="space-y-5 text-[1.1875rem] leading-[1.55] tracking-[-0.011em] text-[oklch(0.68_0_0)] sm:text-[1.375rem]"
+          className="space-y-5 text-[1.1875rem] leading-[1.55] tracking-[0.005em] [word-spacing:0.06em] text-[oklch(0.68_0_0)] sm:text-[1.375rem]"
           ref={ref}
         >
           {RESTING.map((para, p) => (
@@ -518,5 +521,69 @@ export function PortraitThumb({
     >
       <canvas aria-hidden ref={ref} style={{ width: 88, height: 88 }} />
     </button>
+  );
+}
+
+const ROLES = ["Design Engineer", "Head of Product"];
+
+const SOCIALS = [
+  { label: "X", href: site.x, icon: siX },
+  { label: "GitHub", href: site.github, icon: siGithub },
+  { label: "Strava", href: site.strava, icon: siStrava },
+  { label: "Instagram", href: site.instagram, icon: siInstagram },
+];
+
+/**
+ * Top left: who is transmitting. The handle, a role that glitches between
+ * its two readings, and where else the signal goes out.
+ */
+export function Identity({ onHome }: { onHome: () => void }) {
+  const [role, setRole] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(
+      () => setRole((r) => (r + 1) % ROLES.length),
+      4800
+    );
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <>
+      <a
+        className="tx-key text-[oklch(0.92_0_0)]"
+        href="/"
+        onClick={(e) => {
+          e.preventDefault();
+          onHome();
+        }}
+      >
+        uixmat.dev
+      </a>
+      <p className="text-[oklch(0.62_0_0)]">
+        <SignalText text={ROLES[role]} />
+      </p>
+      <ul className="flex items-center gap-3 py-0.5">
+        {SOCIALS.map((s) => (
+          <li key={s.label}>
+            <a
+              aria-label={s.label}
+              className="tx-key block"
+              href={s.href}
+              rel="noopener"
+              target="_blank"
+            >
+              <svg
+                aria-hidden
+                fill="currentColor"
+                height={12}
+                viewBox="0 0 24 24"
+                width={12}
+              >
+                <path d={s.icon.path} />
+              </svg>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

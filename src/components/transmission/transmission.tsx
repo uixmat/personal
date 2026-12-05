@@ -24,7 +24,7 @@ import { sampleElement, toTargets } from "./sample";
 import { DescribeScene, GridScene, VihrenScene } from "./scenes";
 import { useSequence } from "./sequence";
 import { SignalText } from "./signal-text";
-import { Kbd, NavOrb, PortraitThumb, Resting, Waveform } from "./ui";
+import { Identity, Kbd, NavOrb, PortraitThumb, Resting, Waveform } from "./ui";
 
 const BEAT_LIST = BEATS.map((b, i) => ({
   ...b,
@@ -308,6 +308,10 @@ export function Transmission() {
       }
       const index = (next + STATIONS.length) % STATIONS.length;
       if (index === station) {
+        // Already home: fly back out of the journey to the start.
+        if (index === 0) {
+          field.travelTo(0);
+        }
         return;
       }
       window.history.pushState(null, "", pathFor(STATIONS[index].id));
@@ -367,6 +371,10 @@ export function Transmission() {
       }
       if (stage === "gate" && e.key === "Enter") {
         enter(true);
+      } else if (stage === "gate" && e.key === "Escape" && station !== 0) {
+        // A deep link's gate: Esc makes it the homepage's, intro and all.
+        window.history.replaceState(null, "", pathFor("home"));
+        setStation(0);
       } else if (
         stage === "intro" &&
         ["Escape", "Enter", " "].includes(e.key)
@@ -896,22 +904,25 @@ function Chrome({
   return (
     <>
       <div className="fixed inset-x-0 top-0 flex items-start justify-between px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] font-mono text-[11px] sm:px-8 sm:pt-7">
-        <p className="text-[oklch(0.62_0_0)] tabular-nums">
-          rx{" "}
-          <NumberFlow
-            format={{
-              minimumFractionDigits: 3,
-              maximumFractionDigits: 3,
-              useGrouping: false,
-            }}
-            value={current.freq}
-          />{" "}
-          mhz
-          <span className="text-[oklch(0.45_0_0)]">
-            {" · "}
-            {current.name.toLowerCase()}
-          </span>
-        </p>
+        <div className="flex flex-col items-start gap-1.5">
+          <Identity onHome={() => onTune(0)} />
+          <p className="text-[oklch(0.45_0_0)] tabular-nums">
+            rx{" "}
+            <NumberFlow
+              format={{
+                minimumFractionDigits: 3,
+                maximumFractionDigits: 3,
+                useGrouping: false,
+              }}
+              value={current.freq}
+            />{" "}
+            mhz
+            <span className="text-[oklch(0.45_0_0)]">
+              {" · "}
+              {current.name.toLowerCase()}
+            </span>
+          </p>
+        </div>
         <nav aria-label="Stations" className="relative hidden gap-5 sm:flex">
           <NavOrb active={station - 1} anchors={orbAnchors} />
           {STATIONS.slice(1).map((s, i) => (

@@ -6,24 +6,24 @@ import { emptyTargets, placeDust, sampleText, type Targets } from "./sample";
 const FREE = 0;
 const SEEKING = 1;
 const LOCKED = 2;
-const CELL = 70;
-const CALM_SPEED = 2400;
-const BREAK_SPEED = 4200;
-const COMPLETE_AT = 0.22;
 const GHOST_ALPHA = 0.5;
+/** How quickly the registered amount chases the scroll. */
+const FOLLOW = 5;
 
 /**
- * Müller-Brockmann, played. Loose particles drift on a current. A slow
- * cursor calms them and they lock onto a dot-matrix lattice of the quote; a
- * hasty one knocks them loose again.
+ * Müller-Brockmann, scrolled into register. Loose particles drift on a
+ * current; scrolling forward sets the quote in reading order, each particle
+ * flying to its place on a dot-matrix lattice with a pentatonic note pitched
+ * by where it lands. Scrolling back knocks them loose again, last set first.
  */
 export class GridGame {
   readonly count: number;
   private readonly nodes: Float32Array;
+  /** Lattice nodes in reading order: line by line, left to right. */
+  private readonly order: Int32Array;
   /** A denser sample of the same quote, drawn as the always-legible ghost. */
   private readonly ghost: Float32Array;
   private readonly owner: Int32Array;
-  private readonly cells = new Map<number, number[]>();
   private readonly px: Float32Array;
   private readonly py: Float32Array;
   private readonly vx: Float32Array;
@@ -32,24 +32,29 @@ export class GridGame {
   private readonly rest: Float32Array;
   private readonly state: Uint8Array;
   private readonly claim: Int32Array;
-  private readonly radius: number;
+  /** Free particles, kept as a pool we can pop from and push back to. */
+  private readonly free: Int32Array;
+  private freeCount: number;
+  /** Nodes handed out so far, in reading order. */
+  private assigned = 0;
   private locked = 0;
   private time = 0;
   private lastLock = 0;
-  private finishing = false;
-  private done = false;
+  private complete = false;
   private glow = 0;
-  private readonly prevMouse = { x: 99_999, y: 99_999 };
+  /** Where scrolling has asked the quote to be (0…1), and where it is. */
+  private target = 0;
+  private eased = 0;
   private readonly field: Field;
   private readonly receiver: Receiver;
   private readonly onProgress: (p: number) => void;
-  private readonly onComplete: () => void;
+  private readonly onComplete: (complete: boolean) => void;
 
   constructor(
     field: Field,
     receiver: Receiver,
     onProgress: (p: number) => void,
-    onComplete: () => void
+    onComplete: (complete: boolean) => void
   ) {
     this.field = field;
     this.receiver = receiver;
@@ -59,6 +64,7 @@ export class GridGame {
     const small = w < 768;
     const size = small ? w * 0.1 : Math.min(Math.max(w * 0.056, 44), 86);
     const spacing = small ? 4 : 5;
+    const leading = 1.28;
     const quote = (step: number, jitter: boolean) =>
       sampleText({
         blocks: [QUOTES.grid.text],
@@ -69,24 +75,37 @@ export class GridGame {
         weight: 480,
         tracking: 0.01,
         maxWidth: small ? w * 0.88 : Math.min(w * 0.8, 1180),
-        leading: 1.28,
+        leading,
         jitter,
         centerY: h * 0.03,
       });
     const lattice = quote(spacing, false);
     this.nodes = lattice.xy;
     this.owner = new Int32Array(lattice.count).fill(-1);
+
+    // Reading order: the line each node sits on (top first), then x, with a
+    // little scatter so the edge of what's set reads like a typing cursor
+    // rather than a hard wipe.
+    let top = Number.NEGATIVE_INFINITY;
     for (let k = 0; k < lattice.count; k += 1) {
-      const key = this.cellKey(this.nodes[k * 2], this.nodes[k * 2 + 1]);
-      const list = this.cells.get(key);
-      if (list) {
-        list.push(k);
-      } else {
-        this.cells.set(key, [k]);
-      }
+      top = Math.max(top, this.nodes[k * 2 + 1]);
     }
+    const firstLine = top - size * 0.36;
+    const lineHeight = size * leading;
+    const keys = new Float64Array(lattice.count);
+    for (let k = 0; k < lattice.count; k += 1) {
+      const line = Math.max(
+        0,
+        Math.round((firstLine - this.nodes[k * 2 + 1]) / lineHeight)
+      );
+      keys[k] = line * 1e6 + this.nodes[k * 2] + Math.random() * size * 0.5;
+    }
+    this.order = Int32Array.from({ length: lattice.count }, (_, k) => k).sort(
+      (a, b) => keys[a] - keys[b]
+    );
+
     this.count = Math.min(field.n, Math.ceil(lattice.count * 1.3));
-    // The ghost fills the glyphs solidly so the quote reads before it's played.
+    // The ghost fills the glyphs solidly so the quote reads before it's set.
     const dense = quote(small ? 2 : 2.2, true);
     const room = Math.max(0, field.n - this.count - 1200);
     const keep = Math.min(room, dense.count);
@@ -97,6 +116,7 @@ export class GridGame {
       this.ghost[k * 2] = dense.xy[pick * 2];
       this.ghost[k * 2 + 1] = dense.xy[pick * 2 + 1];
     }
+
     this.px = new Float32Array(this.count);
     this.py = new Float32Array(this.count);
     this.vx = new Float32Array(this.count);
@@ -105,7 +125,8 @@ export class GridGame {
     this.rest = new Float32Array(this.count);
     this.state = new Uint8Array(this.count);
     this.claim = new Int32Array(this.count).fill(-1);
-    this.radius = small ? 160 : 250;
+    this.free = Int32Array.from({ length: this.count }, (_, i) => i);
+    this.freeCount = this.count;
     for (let i = 0; i < this.count; i += 1) {
       this.px[i] = (Math.random() - 0.5) * w;
       this.py[i] = (Math.random() - 0.5) * h;
@@ -116,13 +137,9 @@ export class GridGame {
     }
   }
 
-  get total() {
-    return this.owner.length;
-  }
-
   /**
    * Starting positions for the hand-off. Spare particles trace the quote as a
-   * faint, out-of-focus ghost so you can see what you're bringing into focus.
+   * faint ghost so you can see what you're bringing into register.
    */
   targets(): Targets {
     const { n, w, h } = this.field;
@@ -156,48 +173,65 @@ export class GridGame {
     this.field.setFrameHook(null);
   }
 
-  private cellKey(x: number, y: number) {
-    return Math.floor(x / CELL) * 73_856_093 + Math.floor(y / CELL);
+  /** Scroll input: positive sets more of the quote, negative unsets it. */
+  scroll(delta: number) {
+    this.target = Math.min(1, Math.max(0, this.target + delta));
   }
 
-  private nearestFreeNode(x: number, y: number, reach: number) {
-    let best = -1;
-    let bestD = reach * reach;
-    const cx = Math.floor(x / CELL);
-    const cy = Math.floor(y / CELL);
-    for (let gx = cx - 1; gx <= cx + 1; gx += 1) {
-      for (let gy = cy - 1; gy <= cy + 1; gy += 1) {
-        const list = this.cells.get(gx * 73_856_093 + gy);
-        if (!list) {
-          continue;
-        }
-        for (const k of list) {
-          if (this.owner[k] !== -1) {
-            continue;
-          }
-          const dx = this.nodes[k * 2] - x;
-          const dy = this.nodes[k * 2 + 1] - y;
-          const d = dx * dx + dy * dy;
-          if (d < bestD) {
-            bestD = d;
-            best = k;
-          }
-        }
-      }
-    }
-    return best;
+  /** How far scrolling has asked for, 0…1. */
+  get requested() {
+    return this.target;
   }
 
-  private release(i: number) {
-    const k = this.claim[i];
-    if (k >= 0) {
-      if (this.state[i] === LOCKED) {
-        this.locked -= 1;
-      }
-      this.owner[k] = -1;
+  /** The free particle nearest to (x, y) among a random handful. */
+  private takeFree(x: number, y: number) {
+    if (this.freeCount === 0) {
+      return -1;
     }
-    this.claim[i] = -1;
+    let best = 0;
+    let bestD = Number.POSITIVE_INFINITY;
+    const tries = Math.min(this.freeCount, 24);
+    for (let s = 0; s < tries; s += 1) {
+      const slot = Math.floor(Math.random() * this.freeCount);
+      const i = this.free[slot];
+      const d = (this.px[i] - x) ** 2 + (this.py[i] - y) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = slot;
+      }
+    }
+    const i = this.free[best];
+    this.freeCount -= 1;
+    this.free[best] = this.free[this.freeCount];
+    return i;
+  }
+
+  private setNode(k: number) {
+    const i = this.takeFree(this.nodes[k * 2], this.nodes[k * 2 + 1]);
+    if (i < 0) {
+      return;
+    }
+    this.owner[k] = i;
+    this.claim[i] = k;
+    this.state[i] = SEEKING;
+  }
+
+  /** Knock a node's particle loose, flung off with a little glitchy kick. */
+  private unsetNode(k: number) {
+    const i = this.owner[k];
+    this.owner[k] = -1;
+    if (i < 0) {
+      return;
+    }
+    if (this.state[i] === LOCKED) {
+      this.locked -= 1;
+    }
     this.state[i] = FREE;
+    this.claim[i] = -1;
+    this.vx[i] = (Math.random() - 0.5) * 420;
+    this.vy[i] = (Math.random() - 0.2) * 300;
+    this.free[this.freeCount] = i;
+    this.freeCount += 1;
   }
 
   private lockSound(x: number) {
@@ -210,67 +244,72 @@ export class GridGame {
     this.receiver.play("lock", { pitch: Math.floor(u * 11), pan: u * 2 - 1 });
   }
 
-  /** Claim every remaining node with the nearest loose particles. */
-  private finish() {
-    this.finishing = true;
-    this.receiver.play("transmit");
-    let cursor = 0;
-    for (let k = 0; k < this.owner.length; k += 1) {
-      if (this.owner[k] !== -1) {
-        continue;
-      }
-      while (cursor < this.count && this.state[cursor] !== FREE) {
-        cursor += 1;
-      }
-      if (cursor >= this.count) {
-        break;
-      }
-      this.owner[k] = cursor;
-      this.claim[cursor] = k;
-      this.state[cursor] = SEEKING;
+  /** Hand out (or take back) nodes in reading order as the scroll moves. */
+  private follow(dt: number) {
+    this.eased += (this.target - this.eased) * (1 - Math.exp(-dt * FOLLOW));
+    if (Math.abs(this.target - this.eased) < 0.0005) {
+      this.eased = this.target;
     }
+    const want = Math.round(this.eased * this.owner.length);
+    while (this.assigned < want) {
+      this.setNode(this.order[this.assigned]);
+      this.assigned += 1;
+    }
+    while (this.assigned > want) {
+      this.assigned -= 1;
+      this.unsetNode(this.order[this.assigned]);
+    }
+  }
+
+  /** Registered, the ghost brightens so the quote reads solid; back, it dims. */
+  private brighten(dt: number) {
+    const goal = this.complete ? 1 : 0;
+    if (this.glow === goal) {
+      return;
+    }
+    const rate = dt / 1.2;
+    this.glow =
+      goal > this.glow
+        ? Math.min(1, this.glow + rate)
+        : Math.max(0, this.glow - rate * 2);
+    const e = 1 - (1 - this.glow) ** 3;
+    const a = GHOST_ALPHA + (0.95 - GHOST_ALPHA) * e;
+    const ghost = this.ghost.length / 2;
+    for (let k = 0; k < ghost; k += 1) {
+      this.field.write(
+        this.count + k,
+        this.ghost[k * 2],
+        this.ghost[k * 2 + 1],
+        0,
+        a
+      );
+    }
+    this.field.flag(this.count + ghost, false, this.count);
   }
 
   private readonly step = (dt: number) => {
     const { w, h } = this.field;
     this.time += dt;
     const t = this.time;
-    const mouse = this.field.pointerPosition;
-    const mvx = (mouse.x - this.prevMouse.x) / Math.max(dt, 0.001);
-    const mvy = (mouse.y - this.prevMouse.y) / Math.max(dt, 0.001);
-    const speed = Math.min(5000, Math.hypot(mvx, mvy));
-    this.prevMouse.x = mouse.x;
-    this.prevMouse.y = mouse.y;
-    const r = this.radius;
-    const calm = speed < CALM_SPEED;
-    const damp = Math.exp(-dt * 7);
+    this.follow(dt);
 
+    const mouse = this.field.pointerPosition;
     for (let i = 0; i < this.count; i += 1) {
       let x = this.px[i];
       let y = this.py[i];
-      const dx = x - mouse.x;
-      const dy = y - mouse.y;
-      const d = Math.hypot(dx, dy);
       const s = this.state[i];
 
       if (s === LOCKED) {
-        if (!this.finishing && speed > BREAK_SPEED && d < r * 0.55) {
-          this.release(i);
-          this.vx[i] = mvx * 0.25 + (Math.random() - 0.5) * 200;
-          this.vy[i] = mvy * 0.25 + (Math.random() - 0.5) * 200;
-        } else {
-          this.field.write(i, x, y, 0, 1);
-          continue;
-        }
+        this.field.write(i, x, y, 0, 1);
+        continue;
       }
 
-      if (this.state[i] === SEEKING) {
+      if (s === SEEKING) {
         const k = this.claim[i];
         const tx = this.nodes[k * 2];
         const ty = this.nodes[k * 2 + 1];
-        const pull = this.finishing ? 5 : 9;
-        this.vx[i] = (tx - x) * pull;
-        this.vy[i] = (ty - y) * pull;
+        this.vx[i] = (tx - x) * 9;
+        this.vy[i] = (ty - y) * 9;
         if (Math.abs(tx - x) < 0.6 && Math.abs(ty - y) < 0.6) {
           this.px[i] = tx;
           this.py[i] = ty;
@@ -282,7 +321,7 @@ export class GridGame {
           continue;
         }
       } else {
-        // The current: slow, curling, never still.
+        // The current: slow, curling, never still; the cursor parts it.
         const a =
           Math.sin(x * 0.0035 + t * 0.25) * 1.7 +
           Math.cos(y * 0.0042 - t * 0.18) * 1.7 +
@@ -290,41 +329,21 @@ export class GridGame {
         const flow = 34 + (i % 5) * 7;
         this.vx[i] += (Math.cos(a) * flow - this.vx[i]) * dt * 0.9;
         this.vy[i] += (Math.sin(a) * flow - this.vy[i]) * dt * 0.9;
-        if (d < r) {
-          const f = 1 - d / r;
-          if (calm) {
-            this.vx[i] *= damp;
-            this.vy[i] *= damp;
-            if (!this.finishing && f > 0.05) {
-              const k = this.nearestFreeNode(x, y, 50 + f * 70);
-              if (k >= 0) {
-                this.owner[k] = i;
-                this.claim[i] = k;
-                this.state[i] = SEEKING;
-              }
-            }
-          } else {
-            this.vx[i] += (mvx * 0.6 + (dx / (d + 1)) * 600) * f * dt * 3;
-            this.vy[i] += (mvy * 0.6 + (dy / (d + 1)) * 600) * f * dt * 3;
-          }
+        const dx = x - mouse.x;
+        const dy = y - mouse.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 140) {
+          const f = (1 - d / 140) * 900 * dt;
+          this.vx[i] += (dx / (d + 1)) * f;
+          this.vy[i] += (dy / (d + 1)) * f;
         }
       }
 
       x += this.vx[i] * dt;
       y += this.vy[i] * dt;
       if (this.state[i] === FREE) {
-        if (x > w / 2) {
-          x -= w;
-        }
-        if (x < -w / 2) {
-          x += w;
-        }
-        if (y > h / 2) {
-          y -= h;
-        }
-        if (y < -h / 2) {
-          y += h;
-        }
+        x = ((((x + w / 2) % w) + w) % w) - w / 2;
+        y = ((((y + h / 2) % h) + h) % h) - h / 2;
       }
       this.px[i] = x;
       this.py[i] = y;
@@ -336,48 +355,16 @@ export class GridGame {
     }
     this.field.flag(this.count);
 
-    // The quote also assembles itself, slowly, so it always reads in the end;
-    // a still hand just makes it happen much faster.
-    if (!this.finishing) {
-      for (let tries = 0; tries < 6; tries += 1) {
-        const i = Math.floor(Math.random() * this.count);
-        if (this.state[i] !== FREE) {
-          continue;
-        }
-        const k = this.nearestFreeNode(this.px[i], this.py[i], 70);
-        if (k >= 0) {
-          this.owner[k] = i;
-          this.claim[i] = k;
-          this.state[i] = SEEKING;
-        }
+    const total = this.owner.length;
+    this.onProgress(this.locked / total);
+    const complete = this.target >= 1 && this.locked >= total;
+    if (complete !== this.complete) {
+      this.complete = complete;
+      if (complete) {
+        this.receiver.play("transmit");
       }
+      this.onComplete(complete);
     }
-
-    const progress = this.locked / this.owner.length;
-    this.onProgress(progress);
-    if (!this.finishing && progress >= COMPLETE_AT) {
-      this.finish();
-    }
-    if (this.finishing && !this.done && this.locked >= this.owner.length) {
-      this.done = true;
-      this.onComplete();
-    }
-    // Once registered, the ghost underneath brightens so the quote reads solid.
-    if (this.done && this.glow < 1) {
-      this.glow = Math.min(1, this.glow + dt / 1.2);
-      const e = 1 - (1 - this.glow) ** 3;
-      const a = GHOST_ALPHA + (0.95 - GHOST_ALPHA) * e;
-      const ghost = this.ghost.length / 2;
-      for (let k = 0; k < ghost; k += 1) {
-        this.field.write(
-          this.count + k,
-          this.ghost[k * 2],
-          this.ghost[k * 2 + 1],
-          0,
-          a
-        );
-      }
-      this.field.flag(this.count + ghost, false, this.count);
-    }
+    this.brighten(dt);
   };
 }
