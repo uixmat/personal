@@ -18,7 +18,14 @@ export function homeJsonLd() {
       addressCountry: "BG",
     },
     knowsAbout: [...site.keywords],
-    sameAs: [site.github, site.x, site.instagram, site.strava, site.bklit],
+    sameAs: [
+      site.github,
+      site.x,
+      site.linkedin,
+      site.instagram,
+      site.strava,
+      site.bklit,
+    ],
   };
   return {
     "@context": "https://schema.org",

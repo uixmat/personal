@@ -1,8 +1,16 @@
 import { GeistMono } from "geist/font/mono";
-import { GeistSans } from "geist/font/sans";
 import type { Metadata } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
 import { site } from "@/lib/site";
+
+/** Cal Sans v2 (OFL, cal.com/font): one variable file, 400–700. */
+const calSans = localFont({
+  src: "./fonts/CalSansVF.woff2",
+  variable: "--font-cal-sans",
+  weight: "400 700",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://uixmat.dev"),
@@ -35,7 +43,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html className={`${GeistSans.variable} ${GeistMono.variable}`} lang="en">
+    <html className={`${calSans.variable} ${GeistMono.variable}`} lang="en">
       <body className="min-h-dvh text-[oklch(0.96_0_0)]">{children}</body>
     </html>
   );

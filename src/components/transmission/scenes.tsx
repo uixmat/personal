@@ -52,6 +52,8 @@ export function GridScene({ field, receiver, layoutKey }: SceneProps) {
   const [progress, setProgress] = useState(0);
   const [complete, setComplete] = useState(false);
   const last = useRef(0);
+  const game = useRef<GridGame | null>(null);
+  const bar = useRef<(value: number, moving: boolean) => void>(() => undefined);
 
   useSequence(
     async ({ step, pause, signal }) => {
@@ -61,42 +63,95 @@ export function GridScene({ field, receiver, layoutKey }: SceneProps) {
       field.tween("scale", 1.5, 1.5);
       field.tween("haze", 0.25, 1.5);
       signal.addEventListener("abort", () => {
+        game.current = null;
         field.tween("scale", 1, 1);
         field.tween("haze", 0.6, 1);
       });
       await step(dissolve(field, 1));
-      const game = new GridGame(
+      const g = new GridGame(
         field,
         receiver,
         (p) => {
+          bar.current(p, false);
           const now = performance.now();
           if (now - last.current > 120) {
             last.current = now;
             setProgress(p);
           }
         },
-        () => {
-          setProgress(1);
-          setComplete(true);
-          field.glitch(0.5);
-          receiver.play("static", { volume: 0.6 });
+        (done) => {
+          if (done) {
+            setProgress(1);
+          }
+          setComplete(done);
+          if (done) {
+            field.glitch(0.5);
+            receiver.play("static", { volume: 0.6 });
+          }
         }
       );
-      signal.addEventListener("abort", () => game.stop());
-      await step(condense(field, game.targets(), 2.2, 0));
+      signal.addEventListener("abort", () => g.stop());
+      await step(condense(field, g.targets(), 2.2, 0));
       await pause(0.1);
-      game.start();
+      g.start();
+      game.current = g;
     },
     [field, receiver, layoutKey]
   );
 
+  // Scroll, a vertical drag or the down/up keys set the quote (and unset it).
+  useEffect(() => {
+    const go = (delta: number) => {
+      game.current?.scroll(delta);
+      bar.current(-1, true);
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        go(e.deltaY / 2400);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const delta = {
+        ArrowDown: 0.08,
+        ArrowUp: -0.08,
+        " ": 0.12,
+        PageDown: 0.2,
+        PageUp: -0.2,
+      }[e.key];
+      if (delta) {
+        e.preventDefault();
+        go(delta);
+      }
+    };
+    let y0 = 0;
+    const onStart = (e: TouchEvent) => {
+      y0 = e.touches[0].clientY;
+    };
+    const onMove = (e: TouchEvent) => {
+      const y = e.touches[0].clientY;
+      go((y0 - y) / 900);
+      y0 = y;
+    };
+    window.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("touchstart", onStart, { passive: true });
+    window.addEventListener("touchmove", onMove, { passive: true });
+    return () => {
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("touchstart", onStart);
+      window.removeEventListener("touchmove", onMove);
+    };
+  }, []);
+
   return (
     <>
+      <GlitchBar complete={complete} control={bar} />
       <Attribution by={`— ${QUOTES.grid.by}`} on={complete} />
       {complete ? null : (
-        <Hint text="Move slowly. The grid keeps what you hold still." />
+        <Hint text="Scroll to set the grid. Scroll back to break it." />
       )}
-      <p className="pointer-events-none fixed top-[calc(3.25rem+env(safe-area-inset-top))] left-5 font-mono text-[11px] text-[oklch(0.5_0_0)] tabular-nums sm:left-8">
+      <p className="pointer-events-none fixed top-[calc(7.4rem+env(safe-area-inset-top))] sm:top-[calc(7.9rem+env(safe-area-inset-top))] left-5 font-mono text-[11px] text-[oklch(0.5_0_0)] tabular-nums sm:left-8">
         registered{" "}
         <NumberFlow
           format={{ style: "percent", maximumFractionDigits: 0 }}
@@ -104,6 +159,118 @@ export function GridScene({ field, receiver, layoutKey }: SceneProps) {
         />
       </p>
     </>
+  );
+}
+
+/**
+ * The Grid's progress, as a received signal: a hairline that fills with how
+ * much of the quote is registered. It tears while the scroll moves (slices
+ * jump sideways, the head splits into red and cyan, a few cells drop out),
+ * settles when you stop, and gives way to the author once it's full.
+ */
+function GlitchBar({
+  complete,
+  control,
+}: {
+  complete: boolean;
+  control: React.RefObject<(value: number, moving: boolean) => void>;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const fill = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
+  const tears = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let value = 0;
+    let shown = 0;
+    let energy = 0;
+    let raf = 0;
+    let last = performance.now();
+    control.current = (v, moving) => {
+      if (v >= 0) {
+        value = v;
+      }
+      if (moving) {
+        energy = Math.min(1, energy + 0.35);
+      }
+    };
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      shown += (value - shown) * (1 - Math.exp(-dt * 10));
+      energy *= Math.exp(-dt * 3.5);
+      // Idle, it still catches the odd burst of interference.
+      const burst = Math.random() < 0.012 ? 0.5 : 0;
+      const g = Math.max(energy, burst);
+      if (fill.current) {
+        fill.current.style.transform = `scaleX(${shown})`;
+      }
+      if (head.current) {
+        const split = g * 4;
+        head.current.style.left = `${shown * 100}%`;
+        head.current.style.boxShadow = `${-split}px 0 0 oklch(0.62 0.22 25 / ${0.9 * g}), ${split}px 0 0 oklch(0.72 0.15 220 / ${0.9 * g}), 0 0 ${6 + g * 10}px oklch(0.85 0.05 270 / 0.7)`;
+      }
+      const t = tears.current;
+      if (t) {
+        for (const el of t.children as HTMLCollectionOf<HTMLElement>) {
+          if (Math.random() < g * 0.5) {
+            const at = Math.random() * shown;
+            el.style.left = `${at * 100}%`;
+            el.style.width = `${(4 + Math.random() * 40).toFixed(0)}px`;
+            el.style.transform = `translate(${((Math.random() - 0.5) * 24 * g).toFixed(1)}px, ${(Math.random() < 0.5 ? -1 : 1) * (1 + Math.random() * 3 * g)}px)`;
+            el.style.opacity = String(0.4 + Math.random() * 0.6);
+            el.style.background =
+              Math.random() < 0.5
+                ? "oklch(0.62 0.22 25 / 0.8)"
+                : Math.random() < 0.5
+                  ? "oklch(0.72 0.15 220 / 0.8)"
+                  : "oklch(0.07 0 0)";
+          } else if (Math.random() < 0.3) {
+            el.style.opacity = "0";
+          }
+        }
+      }
+      if (root.current) {
+        root.current.style.translate =
+          g > 0.3 && Math.random() < g * 0.4
+            ? `${((Math.random() - 0.5) * 6 * g).toFixed(1)}px 0`
+            : "";
+      }
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [control]);
+
+  return (
+    <div
+      aria-hidden
+      className="tx-fade pointer-events-none fixed bottom-[calc(22%+2.25rem)] left-1/2 w-[min(320px,60vw)] -translate-x-1/2"
+      data-on={!complete}
+    >
+      <div className="relative h-[3px]" ref={root}>
+        <div className="absolute inset-x-0 top-[1px] h-px bg-[oklch(1_0_0/0.12)]" />
+        <div
+          className="absolute inset-x-0 top-[1px] h-px origin-left bg-[oklch(0.94_0.01_270)]"
+          ref={fill}
+          style={{ transform: "scaleX(0)" }}
+        />
+        <div
+          className="absolute top-0 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-white"
+          ref={head}
+        />
+        <div ref={tears}>
+          {Array.from({ length: 6 }, (_, k) => (
+            <span
+              className="absolute top-0 h-[3px]"
+              // biome-ignore lint/suspicious/noArrayIndexKey: fixed set of tear slices
+              key={k}
+              style={{ opacity: 0 }}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -298,7 +465,14 @@ export function DescribeScene({ field, receiver, layoutKey }: SceneProps) {
           id="tx-problem"
           maxLength={60}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            // Esc still goes home; every other key stays in the field.
+            if (e.key === "Escape") {
+              e.currentTarget.blur();
+              return;
+            }
+            e.stopPropagation();
+          }}
           ref={input}
           spellCheck={false}
           value={draft}
@@ -484,7 +658,7 @@ export function VihrenScene({ field, receiver, layoutKey }: SceneProps) {
         <span className="h-5 w-px bg-[oklch(1_0_0/0.35)]" />
       </div>
       <p
-        className="tx-fade pointer-events-none fixed top-[calc(3.25rem+env(safe-area-inset-top))] left-5 font-mono text-[11px] text-[oklch(0.5_0_0)] tabular-nums sm:left-8"
+        className="tx-fade pointer-events-none fixed top-[calc(7.4rem+env(safe-area-inset-top))] sm:top-[calc(7.9rem+env(safe-area-inset-top))] left-5 font-mono text-[11px] text-[oklch(0.5_0_0)] tabular-nums sm:left-8"
         data-on={ready}
       >
         altitude <span ref={altitude}>5,000</span> km
