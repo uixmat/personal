@@ -1,0 +1,24 @@
+[
+  {
+    "name": "showcase",
+    "config": {
+      "seed": 1,
+      "live": "descent",
+      "size": "1080p",
+      "frame": "hud",
+      "cols": 5,
+      "rows": 11,
+      "gap": 0.12,
+      "tilt": 70,
+      "spin": -30,
+      "distance": 9,
+      "fov": 34,
+      "drift": 0.75,
+      "fog": 0.45,
+      "exposure": 1.5,
+      "direction": "vertical",
+      "speed": 1,
+      "loop": 24
+    }
+  }
+]

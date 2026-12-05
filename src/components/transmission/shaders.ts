@@ -168,7 +168,7 @@ void main() {
   gl_Position = projectionMatrix * vec4(screen, 0.0, 1.0);
 
   // Depth of field.
-  float coc = min(abs(p.z - uFocus) * uAperture, 34.0);
+  float coc = min(abs(p.z - uFocus) * uAperture, 26.0);
   float base = (0.8 + aSeed.z * 1.5) * uPointScale * clamp(k, 0.4, 2.5);
   float size = base + coc;
   vBokeh = clamp(coc / 5.0, 0.0, 1.0);
@@ -185,7 +185,13 @@ void main() {
   vAlpha = alpha;
   vTint = aSeed.y;
 
-  gl_PointSize = size * uPixelRatio * (1.0 + vFlare * 7.0);
+  gl_PointSize = size * uPixelRatio * (1.0 + vFlare * 5.0);
+  // Invisible particles (fogged, faded, behind the camera) are never
+  // rasterised: a zero-size point off screen costs the GPU nothing.
+  if (alpha < 0.003) {
+    gl_PointSize = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  }
 }
 `;
 
@@ -203,9 +209,13 @@ void main() {
   float disc = smoothstep(0.5, 0.43, r) * (0.72 + 0.28 * smoothstep(0.22, 0.46, r));
   float a = mix(soft, disc, vBokeh);
   // A few bright motes catch the lens: a small core and four thin spikes.
-  float core = exp(-r * r * 260.0);
-  float spikes = (exp(-abs(c.x) * 90.0) + exp(-abs(c.y) * 90.0)) * smoothstep(0.5, 0.0, r) * 0.45;
-  a = mix(a, core + spikes, vFlare) * vAlpha;
+  // Only the rare flare particles pay for the core and spikes.
+  if (vFlare > 0.001) {
+    float core = exp(-r * r * 260.0);
+    float spikes = (exp(-abs(c.x) * 90.0) + exp(-abs(c.y) * 90.0)) * smoothstep(0.5, 0.0, r) * 0.45;
+    a = mix(a, core + spikes, vFlare);
+  }
+  a *= vAlpha;
   if (a < 0.002) discard;
   vec3 snow = vec3(0.93, 0.95, 1.0);
   vec3 cold = vec3(0.62, 0.66, 1.0);
@@ -224,12 +234,23 @@ void main() {
 }
 `;
 
-/** Separable gaussian at quarter resolution, for bloom. */
+/**
+ * Separable gaussian at quarter resolution, for bloom. The second pass also
+ * computes the drifting haze into alpha: it's a slow, soft field, so doing
+ * its noise here at 1/16 of the pixels looks the same and costs far less
+ * than doing it per screen pixel in the post pass.
+ */
 export const blurFragment = /* glsl */ `
 uniform sampler2D uInput;
 uniform vec2 uStep;
 uniform float uThreshold;
+uniform float uHazePass;
+uniform float uTime;
+uniform float uAspect;
 varying vec2 vUv;
+
+${NOISE}
+
 vec3 tap(vec2 uv) {
   return max(texture2D(uInput, uv).rgb - uThreshold, 0.0);
 }
@@ -239,7 +260,15 @@ void main() {
   c += tap(vUv - uStep * 1.3846) * 0.3162;
   c += tap(vUv + uStep * 3.2308) * 0.0703;
   c += tap(vUv - uStep * 3.2308) * 0.0703;
-  gl_FragColor = vec4(c, 1.0);
+  float h = 0.0;
+  if (uHazePass > 0.5) {
+    vec2 hq = vec2(vUv.x * uAspect, vUv.y) * 1.2;
+    float t = uTime * 0.012;
+    h = snoise(vec3(hq, t)) * 0.6 + snoise(vec3(hq * 2.3 + 7.0, t * 1.7)) * 0.3
+      + snoise(vec3(hq * 5.1 + 3.0, t * 2.3)) * 0.1;
+    h = smoothstep(-0.2, 1.0, h);
+  }
+  gl_FragColor = vec4(c, h);
 }
 `;
 
@@ -259,7 +288,6 @@ uniform float uAudio;
 uniform vec2 uResolution;
 varying vec2 vUv;
 
-${NOISE}
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -288,12 +316,8 @@ void main() {
   vec3 bloom = texture2D(uBloom, uv).rgb;
   col += bloom * uBloomStrength;
 
-  float aspect = uResolution.x / uResolution.y;
-  vec2 hq = vec2(vUv.x * aspect, vUv.y) * 1.2;
-  float t = uTime * 0.012;
-  float h = snoise(vec3(hq, t)) * 0.6 + snoise(vec3(hq * 2.3 + 7.0, t * 1.7)) * 0.3
-    + snoise(vec3(hq * 5.1 + 3.0, t * 2.3)) * 0.1;
-  h = smoothstep(-0.2, 1.0, h);
+  // Haze, computed at quarter resolution in the blur pass (alpha).
+  float h = texture2D(uBloom, vUv).a;
   vec3 haze = mix(vec3(0.03, 0.035, 0.07), vec3(0.07, 0.06, 0.11), h);
   col += haze * h * uHaze * (1.0 + uAudio * 0.8);
 

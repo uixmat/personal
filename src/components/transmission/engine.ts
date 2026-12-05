@@ -76,6 +76,9 @@ export interface FieldOptions {
  * targets for the same particles; nothing is created or destroyed, only
  * re-addressed.
  */
+/** Pixel-density scales the adaptive renderer steps through. */
+const QUALITY = [1, 0.85, 0.7];
+
 export class Field {
   readonly n: number;
   w = 0;
@@ -119,6 +122,10 @@ export class Field {
   private dollyMax = 0;
   private raf = 0;
   private readonly startTime = performance.now();
+  private lastDraw = 0;
+  /** Index into QUALITY: pixel density scale, stepped down when slow. */
+  private quality = 0;
+  private slowFrames = 0;
   private onFrame: ((dt: number) => void) | null = null;
   private last = performance.now();
 
@@ -227,6 +234,9 @@ export class Field {
         uInput: { value: null },
         uStep: { value: new Vector2() },
         uThreshold: { value: 0 },
+        uHazePass: { value: 0 },
+        uTime: { value: 0 },
+        uAspect: { value: 1 },
       },
     });
     this.post = new ShaderMaterial({
@@ -291,9 +301,11 @@ export class Field {
   resize() {
     const w = this.fixed?.w ?? window.innerWidth;
     const h = this.fixed?.h ?? window.innerHeight;
+    // Soft particles don't need retina density; the cap drops further if
+    // the GPU can't hold the frame rate (see adapt()).
+    const cap = (w < 768 ? 1.25 : 1.5) * QUALITY[this.quality];
     const dpr =
-      this.fixed?.ratio ??
-      Math.min(window.devicePixelRatio, w < 768 ? 1.75 : 2);
+      this.fixed?.ratio ?? Math.max(1, Math.min(window.devicePixelRatio, cap));
     this.w = w;
     this.h = h;
     this.depth = Math.max(w, h) * 1.1;
@@ -560,10 +572,36 @@ export class Field {
 
   private readonly loop = () => {
     this.raf = requestAnimationFrame(this.loop);
-    if (!this.offline) {
-      this.frame(performance.now());
+    if (this.offline) {
+      return;
     }
+    const now = performance.now();
+    // 60fps is plenty for drifting particles; on 120/144Hz screens this
+    // halves the work.
+    if (now - this.lastDraw < 1000 / 60 - 2) {
+      return;
+    }
+    this.adapt(now - this.lastDraw);
+    this.lastDraw = now;
+    this.frame(now);
   };
+
+  /**
+   * Adaptive resolution: if frames keep arriving late, render at a lower
+   * pixel density. Only ever steps down, and only after a sustained run.
+   */
+  private adapt(interval: number) {
+    if (this.fixed || interval > 120 || this.quality >= QUALITY.length - 1) {
+      return;
+    }
+    this.slowFrames =
+      interval > 24 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 1);
+    if (this.slowFrames > 90) {
+      this.slowFrames = 0;
+      this.quality += 1;
+      this.resize();
+    }
+  }
 
   private frame(now: number) {
     const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
@@ -624,7 +662,11 @@ export class Field {
     this.blur.uniforms.uThreshold.value = 0;
     this.blur.uniforms.uInput.value = this.blurA.texture;
     this.blur.uniforms.uStep.value.set(0, 2.5 / bh);
+    this.blur.uniforms.uHazePass.value = 1;
+    this.blur.uniforms.uTime.value = this.uniforms.uTime.value;
+    this.blur.uniforms.uAspect.value = bw / bh;
     this.pass(this.blur, this.blurB);
+    this.blur.uniforms.uHazePass.value = 0;
 
     this.pass(this.post, null);
   }
