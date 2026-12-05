@@ -106,7 +106,7 @@ export class Field {
   private readonly mouseTarget = new Vector2(99_999, 99_999);
   private readonly tilt = new Vector2();
   private readonly level?: () => number;
-  private readonly fixed?: { h: number; ratio?: number; w: number };
+  private fixed?: { h: number; ratio?: number; w: number };
   /** Freeze the clock (seconds) for reproducible stills; null runs live. */
   timeOverride: number | null = null;
   /** Hold the glitch at a level instead of letting it decay; null decays. */
@@ -277,6 +277,15 @@ export class Field {
 
   get uniforms() {
     return this.material.uniforms;
+  }
+
+  /** Change a fixed-size field's dimensions (the lab renders several sizes). */
+  setSize(w: number, h: number) {
+    if (!this.fixed) {
+      return;
+    }
+    this.fixed = { ...this.fixed, w, h };
+    this.resize();
   }
 
   resize() {

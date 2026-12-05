@@ -12,6 +12,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
     "@number-flow/react": "^0.6.2",
+    "@openpanel/nextjs": "^1.5.4",
     "central-icons": "npm:@central-icons-react/square-outlined-radius-0-stroke-1.5",
     "geist": "^1.9.2",
     "motion": "^14.14.0",
