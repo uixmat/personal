@@ -1,6 +1,5 @@
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
-import { GeistSerif } from "geist/font/serif";
 import type { Metadata } from "next";
 import "./globals.css";
 import { site } from "@/lib/site";
@@ -8,30 +7,36 @@ import { site } from "@/lib/site";
 export const metadata: Metadata = {
   metadataBase: new URL("https://uixmat.dev"),
   title: {
-    default: "Matt Litherland — Head of Product at Cal.com, author of Bklit UI",
+    default: "Matt Litherland — design engineer, Head of Product at Cal.com",
     template: "%s — Matt Litherland",
   },
   description: site.description,
   keywords: [...site.keywords],
   authors: [{ name: site.name, url: site.url }],
-  alternates: {
-    types: { "application/rss+xml": "/writing/rss.xml" },
-  },
   openGraph: {
     type: "profile",
     siteName: site.name,
     url: site.url,
+    images: [
+      {
+        url: "/og/home.png",
+        width: 1200,
+        height: 630,
+        alt: "“I’m Matt.” in particles over the Pirin ridge at night.",
+      },
+    ],
   },
-  twitter: { card: "summary_large_image", creator: "@uixmat" },
+  twitter: {
+    card: "summary_large_image",
+    creator: "@uixmat",
+    images: ["/og/home.png"],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      className={`${GeistSans.variable} ${GeistMono.variable} ${GeistSerif.variable}`}
-      lang="en"
-    >
-      <body className="bg-night text-ink min-h-dvh">{children}</body>
+    <html className={`${GeistSans.variable} ${GeistMono.variable}`} lang="en">
+      <body className="min-h-dvh text-[oklch(0.96_0_0)]">{children}</body>
     </html>
   );
 }

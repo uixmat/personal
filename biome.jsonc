@@ -6,12 +6,7 @@
     "ultracite/biome/next"
   ],
   "files": {
-    // Vendored registry code (Bklit charts, componentry ui) — updated via `shadcn add`, not hand-edited.
-    "includes": [
-      "!public",
-      "!src/components/charts",
-      "!src/lib/utils.ts"
-    ]
+    "includes": ["!public"]
   },
   "css": {
     "parser": { "tailwindDirectives": true }
