@@ -6,6 +6,10 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const ROOT = process.cwd();
 const CONFIGS = path.join(ROOT, "src/components/transmission/og-configs.json");
+const SHOWCASE = path.join(
+  ROOT,
+  "src/components/transmission/showcase-configs.json"
+);
 const OUT = path.join(ROOT, "public/og");
 const FRAMES = path.join(ROOT, ".next/og-frames");
 
@@ -28,14 +32,15 @@ const H264 = [
  * [loop, loop + fade] into its head [0, fade], which leads straight back into
  * the frame the video starts on. Without a loop, just scale.
  */
-function loopFilter(loop: number, fade: number) {
+function loopFilter(loop: number, fade: number, w = 1200, h = 630) {
+  const size = `scale=${w}:${h}`;
   if (!(loop > 0 && fade > 0)) {
-    return ["-vf", "scale=1200:630"];
+    return ["-vf", size];
   }
   return [
     "-filter_complex",
     [
-      "[0:v]fps=30,scale=1200:630,setpts=PTS-STARTPTS,split=3[a][b][c]",
+      `[0:v]fps=30,${size},setpts=PTS-STARTPTS,split=3[a][b][c]`,
       `[a]trim=0:${fade},setpts=PTS-STARTPTS[head]`,
       `[b]trim=${fade}:${loop},setpts=PTS-STARTPTS[body]`,
       `[c]trim=${loop}:${loop + fade},setpts=PTS-STARTPTS[tail]`,
@@ -54,19 +59,20 @@ interface Saved {
 
 const dev = () => process.env.NODE_ENV !== "production";
 
-async function readSaved(): Promise<Saved[]> {
+async function readSaved(file = CONFIGS): Promise<Saved[]> {
   try {
-    return JSON.parse(await readFile(CONFIGS, "utf8")) as Saved[];
+    return JSON.parse(await readFile(file, "utf8")) as Saved[];
   } catch {
     return [];
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   if (!dev()) {
     return new Response(null, { status: 404 });
   }
-  return Response.json(await readSaved());
+  const showcase = new URL(request.url).searchParams.has("showcase");
+  return Response.json(await readSaved(showcase ? SHOWCASE : CONFIGS));
 }
 
 /**
@@ -79,6 +85,19 @@ export async function POST(request: Request) {
   }
   await mkdir(OUT, { recursive: true });
   const query = new URL(request.url).searchParams;
+
+  // Showcase configs: the whole config, pretty-printed, keyed by name.
+  if (query.has("showcase")) {
+    const { name, config } = (await request.json()) as Saved;
+    const safe = name.replace(/[^a-z0-9-]/gi, "") || "untitled";
+    const saved = (await readSaved(SHOWCASE)).filter((s) => s.name !== safe);
+    saved.push({ name: safe, config });
+    await writeFile(SHOWCASE, `${JSON.stringify(saved, null, 2)}\n`);
+    return Response.json({
+      saved,
+      path: "src/components/transmission/showcase-configs.json",
+    });
+  }
 
   // Offline loop renders: numbered JPEG frames, then one stitch + encode.
   const frame = query.get("frames");
@@ -110,7 +129,12 @@ export async function POST(request: Request) {
       String(fps),
       "-i",
       path.join(FRAMES, "%05d.jpg"),
-      ...loopFilter(loop, fade),
+      ...loopFilter(
+        loop,
+        fade,
+        Number(query.get("w")) || 1200,
+        Number(query.get("h")) || 630
+      ),
       ...H264,
       mp4,
     ]);

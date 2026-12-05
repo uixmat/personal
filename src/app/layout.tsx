@@ -1,3 +1,4 @@
+import { OpenPanelComponent } from "@openpanel/nextjs";
 import { GeistMono } from "geist/font/mono";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
@@ -44,7 +45,14 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html className={`${calSans.variable} ${GeistMono.variable}`} lang="en">
-      <body className="min-h-dvh text-[oklch(0.96_0_0)]">{children}</body>
+      <body className="min-h-dvh text-[oklch(0.96_0_0)]">
+        {/* OpenPanel analytics; the client ID is public by design. */}
+        <OpenPanelComponent
+          clientId="fd5c35bb-be5b-4931-b1cf-1325946f863c"
+          trackScreenViews
+        />
+        {children}
+      </body>
     </html>
   );
 }

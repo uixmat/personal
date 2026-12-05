@@ -15,10 +15,33 @@ import {
   toTargets,
 } from "./sample";
 import { snowChart } from "./snow";
+import {
+  download,
+  drawFrame,
+  type Frame,
+  FRAMES,
+  stationFor,
+  zip,
+} from "./media-kit";
 import { Descent } from "./vihren";
 
-const W = 1200;
-const H = 630;
+/** Output sizes: the OG card, and a 4:3 for feeds that crop to it. */
+const FORMATS = {
+  og: { w: 1200, h: 630, label: "1200×630" },
+  "4:3": { w: 1600, h: 1200, label: "1600×1200" },
+} as const;
+export type Format = keyof typeof FORMATS;
+
+// The current output size. The render functions read these at call time;
+// setFormatSize() switches them together with the field's own size.
+let W: number = FORMATS.og.w;
+let H: number = FORMATS.og.h;
+
+export function setFormatSize(field: Field, format: Format) {
+  W = FORMATS[format].w;
+  H = FORMATS[format].h;
+  field.setSize(W, H);
+}
 const MODES = [
   "line",
   "x",
@@ -37,6 +60,8 @@ export interface OgConfig {
   camY: number;
   caption: string;
   focus: number;
+  /** How much of the site's interface is drawn over the frame. */
+  frame: Frame;
   glitch: number;
   grain: number;
   haze: number;
@@ -45,6 +70,8 @@ export interface OgConfig {
   mode: Mode;
   /** Descent progress for "vihren" and "loop" (0 orbit … 1 ridge). */
   progress: number;
+  /** Which reading of the role line shows (0 Design Engineer, 1 Head of Product). */
+  role: number;
   /** How far behind the type the ridge sits ("loop"), in px of depth. */
   ridge: number;
   /** Ridge height offset ("loop"). */
@@ -58,10 +85,17 @@ export interface OgConfig {
   time: number;
   /** Portrait turn in radians. */
   yaw: number;
+  /** Camera zoom on the scene (not the dust), about (zoomX, zoomY). */
+  zoom: number;
+  /** Zoom centre as a share of the frame from the middle, −0.5…0.5. */
+  zoomX: number;
+  zoomY: number;
 }
 
-const DEFAULTS: OgConfig = {
+export const DEFAULTS: OgConfig = {
   mode: "line",
+  frame: "hud",
+  role: 0,
   seed: 1,
   text: "I'm Matt.",
   caption: "uixmat.dev",
@@ -82,6 +116,9 @@ const DEFAULTS: OgConfig = {
   ridgeY: -40,
   sway: 0.5,
   loop: 9,
+  zoom: 1,
+  zoomX: 0,
+  zoomY: 0,
 };
 
 /** Every knob with tested bounds. */
@@ -99,10 +136,14 @@ const KNOBS: [keyof OgConfig, number, number, number][] = [
   ["camY", -1, 1, 0.05],
   ["yaw", -1.2, 1.2, 0.05],
   ["progress", 0, 1, 0.01],
+  ["role", 0, 1, 1],
   ["ridge", -1400, 200, 10],
   ["ridgeY", -300, 300, 5],
   ["sway", 0, 1, 0.05],
   ["loop", 4, 16, 0.5],
+  ["zoom", 0.5, 3, 0.05],
+  ["zoomX", -0.5, 0.5, 0.01],
+  ["zoomY", -0.5, 0.5, 0.01],
 ];
 
 /** Crossfade, in seconds, that stitches the loop's end back into its start. */
@@ -120,7 +161,7 @@ function mulberry32(seed: number) {
 }
 
 /** Run `fn` with Math.random replaced by a seeded PRNG, so renders reproduce. */
-function withSeed<T>(seed: number, fn: () => T): T {
+export function withSeed<T>(seed: number, fn: () => T): T {
   const original = Math.random;
   Math.random = mulberry32(seed);
   try {
@@ -212,7 +253,30 @@ function loopTargets(field: Field, d: Descent, config: OgConfig): Built {
   return { targets: t, descent: d, text };
 }
 
+/**
+ * Targets for a config, then the camera zoom: everything solid is scaled
+ * about the zoom centre so a detail fills the frame; the dust stays put.
+ * (The loop's ridge is re-placed every frame, so zoom only holds its type.)
+ */
 async function buildTargets(field: Field, config: OgConfig): Promise<Built> {
+  const built = await buildScene(field, config);
+  const zoom = config.zoom ?? 1;
+  if (zoom !== 1) {
+    const { targets: t } = built;
+    const cx = (config.zoomX ?? 0) * W;
+    const cy = (config.zoomY ?? 0) * H;
+    for (let i = 0; i < field.n; i += 1) {
+      if (t.drift[i] > 0) {
+        continue;
+      }
+      t.xy[i * 2] = (t.xy[i * 2] - cx) * zoom;
+      t.xy[i * 2 + 1] = (t.xy[i * 2 + 1] - cy) * zoom;
+    }
+  }
+  return built;
+}
+
+async function buildScene(field: Field, config: OgConfig): Promise<Built> {
   const cloud = config.mode === "portrait" ? await loadPortrait() : null;
   const descent =
     config.mode === "vihren" || config.mode === "loop"
@@ -294,7 +358,7 @@ function loopMotion(field: Field, built: Built, config: OgConfig) {
   });
 }
 
-function apply(field: Field, config: OgConfig) {
+export function apply(field: Field, config: OgConfig) {
   const u = field.uniforms;
   u.uMorph.value = 1;
   u.uScatter.value = config.scatter;
@@ -312,22 +376,58 @@ function apply(field: Field, config: OgConfig) {
   field.pointer(null);
 }
 
-/** WebGL frame + burned-in caption, as a PNG data URL. */
-function exportPng(field: Field, caption: string) {
+/** The WebGL frame with the site's interface drawn over it. */
+function composite(field: Field, config: OgConfig, name: string) {
   const out = document.createElement("canvas");
   out.width = W;
   out.height = H;
   const ctx = out.getContext("2d");
-  if (!ctx) {
-    return "";
+  if (ctx) {
+    ctx.drawImage(field.canvas, 0, 0, W, H);
+    drawFrame(ctx, W, H, {
+      caption: config.caption,
+      frame: config.frame ?? "hud",
+      role: config.role ?? 0,
+      station: stationFor(name, config.mode),
+    });
   }
-  ctx.drawImage(field.canvas, 0, 0, W, H);
-  if (caption) {
-    ctx.font = "500 18px var(--font-geist-mono), ui-monospace, monospace";
-    ctx.fillStyle = "rgba(235, 238, 255, 0.72)";
-    ctx.fillText(caption, 48, H - 44);
+  return out;
+}
+
+function exportPng(field: Field, config: OgConfig, name: string) {
+  return composite(field, config, name).toDataURL("image/png");
+}
+
+/**
+ * One still, deterministically: build the config's targets, then draw a
+ * second and a half of frames offline at the config's frozen time so the
+ * camera settles exactly where it would, however slow the GPU.
+ */
+export async function renderStill(
+  field: Field,
+  config: OgConfig,
+  name: string
+) {
+  const built = await buildTargets(field, config);
+  field.setFrameHook(null);
+  field.setTargets(built.targets, true);
+  apply(field, config);
+  if (config.mode === "loop") {
+    loopMotion(field, built, config);
   }
-  return out.toDataURL("image/png");
+  field.offline = true;
+  try {
+    const base = field.elapsed;
+    for (let k = 0; k < 45; k += 1) {
+      field.renderAt(base + k / 30);
+    }
+    const blob = await new Promise<Blob | null>((r) =>
+      composite(field, config, name).toBlob(r, "image/png")
+    );
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  } finally {
+    field.offline = false;
+  }
 }
 
 const FPS = 30;
@@ -380,7 +480,59 @@ async function recordLoop(
   status(`Saved ${json.video}`);
 }
 
-interface Saved {
+/**
+ * The media kit's shot list: a tour of the site at OG size. Saved configs
+ * with the same name replace a shot, and any other saved config is added.
+ */
+const SHOTS: { config: Partial<OgConfig>; name: string }[] = [
+  { name: "home", config: { mode: "line", text: "I'm Matt." } },
+  {
+    name: "role",
+    config: {
+      mode: "line",
+      text: "Design engineer. Head of Product at Cal.com.",
+    },
+  },
+  {
+    name: "europe",
+    config: { mode: "vihren", progress: 0, aperture: 0.01, bloom: 1 },
+  },
+  {
+    name: "balkans",
+    config: { mode: "vihren", progress: 0.28, aperture: 0.012, bloom: 1 },
+  },
+  { name: "pirin", config: { mode: "vihren", progress: 0.94, camX: 0.4 } },
+  { name: "ridge", config: { mode: "vihren", progress: 1 } },
+  {
+    name: "snow",
+    config: { mode: "snow", caption: "Snowfall at Bansko · 2000 m" },
+  },
+  { name: "grid", config: { mode: "grid" } },
+  {
+    name: "grid-close",
+    config: { mode: "grid", zoom: 2.4, zoomX: 0.06, zoomY: 0.02, scale: 1.8 },
+  },
+  { name: "portrait", config: { mode: "portrait", yaw: 0.3 } },
+  { name: "x", config: { mode: "x" } },
+  { name: "describe", config: { mode: "line", text: "Describe the problem." } },
+];
+
+/** Shots plus saved configs, saved ones winning on a shared name. */
+export function kitSources(saved: Saved[]) {
+  const byName = new Map(saved.map((s) => [s.name, s.config]));
+  const list = SHOTS.map((shot) => ({
+    name: shot.name,
+    config: { ...DEFAULTS, ...shot.config, ...(byName.get(shot.name) ?? {}) },
+  }));
+  for (const s of saved) {
+    if (!SHOTS.some((shot) => shot.name === s.name)) {
+      list.push({ name: s.name, config: { ...DEFAULTS, ...s.config } });
+    }
+  }
+  return list;
+}
+
+export interface Saved {
   config: OgConfig;
   name: string;
 }
@@ -398,6 +550,11 @@ export function OgLab() {
   const [saved, setSaved] = useState<Saved[]>([]);
   const [status, setStatus] = useState("");
   const [recording, setRecording] = useState(false);
+  const [variations, setVariations] = useState(3);
+  /** Kit output size(s); the preview shows the first. */
+  const [format, setFormat] = useState<Format | "both">("og");
+  const preview: Format = format === "both" ? "og" : format;
+  const overlay = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     let f: Field | null = null;
@@ -430,6 +587,7 @@ export function OgLab() {
       return;
     }
     let stale = false;
+    setFormatSize(field, preview);
     buildTargets(field, config).then((built) => {
       if (stale) {
         return;
@@ -444,17 +602,85 @@ export function OgLab() {
     return () => {
       stale = true;
     };
-  }, [field, config, recording]);
+  }, [field, config, recording, preview]);
 
   const set = <K extends keyof OgConfig>(key: K, value: OgConfig[K]) =>
     setConfig((c) => ({ ...c, [key]: value }));
+
+  // The interface, previewed live over the canvas exactly as it's exported.
+  useEffect(() => {
+    const el = overlay.current;
+    const ctx = el?.getContext("2d");
+    if (!(el && ctx)) {
+      return;
+    }
+    el.width = W;
+    el.height = H;
+    ctx.clearRect(0, 0, W, H);
+    drawFrame(ctx, W, H, {
+      caption: config.caption,
+      frame: config.frame,
+      role: config.role,
+      station: stationFor(name, config.mode),
+    });
+  }, [config, name, preview]);
+
+  /**
+   * The media kit: every saved config, each in a few seeded variations,
+   * rendered offline at each chosen size with the interface over it,
+   * downloaded as one zip. Variation 1 is the saved config exactly.
+   */
+  const exportKit = useCallback(async () => {
+    if (!field) {
+      return;
+    }
+    const sources = kitSources(saved);
+    setRecording(true);
+    const files: { data: Uint8Array; name: string }[] = [];
+    const formats: Format[] = format === "both" ? ["og", "4:3"] : [format];
+    try {
+      const total = sources.length * variations * formats.length;
+      for (const f of formats) {
+        setFormatSize(field, f);
+        for (const source of sources) {
+          for (let v = 0; v < variations; v += 1) {
+            setStatus(`Rendering ${files.length + 1} of ${total}…`);
+            const cfg: OgConfig = {
+              ...DEFAULTS,
+              ...source.config,
+              frame: config.frame,
+              seed: source.config.seed + v * 7919,
+              role: v % 2,
+            };
+            const data = await renderStill(field, cfg, source.name);
+            if (data) {
+              files.push({
+                data,
+                // ASCII folder names: zip tools disagree on non-ASCII ones.
+                name: `${FORMATS[f].w}x${FORMATS[f].h}/uixmat-${source.name}-${v + 1}.png`,
+              });
+            }
+          }
+        }
+      }
+      download(zip(files), "uixmat-media-kit.zip");
+      setStatus(`Exported ${files.length} images · uixmat-media-kit.zip`);
+    } finally {
+      setRecording(false);
+    }
+  }, [field, saved, config, variations, format]);
 
   const save = useCallback(async () => {
     if (!field) {
       return;
     }
+    // public/og holds the 1200×630 cards the pages point to.
+    if (preview !== "og") {
+      setStatus("Switch size to 1200×630 to save an OG image.");
+      return;
+    }
     await new Promise((r) => requestAnimationFrame(r));
-    const png = exportPng(field, config.caption);
+    const png = exportPng(field, config, name);
     const body = JSON.stringify({ name, config, png });
     navigator.clipboard
       ?.writeText(JSON.stringify(config, null, 2))
@@ -467,7 +693,7 @@ export function OgLab() {
     };
     setSaved(json.saved);
     setStatus(`Saved ${json.png} and ${json.config}`);
-  }, [field, config, name]);
+  }, [field, config, name, preview]);
 
   // og:video: the live engine performing a short transmission, recorded off
   // the canvas, converted to MP4 on the server.
@@ -549,29 +775,49 @@ export function OgLab() {
     <main className="min-h-dvh bg-black p-6 font-mono text-[12px] text-[oklch(0.8_0_0)]">
       <div className="flex flex-col gap-6 xl:flex-row">
         <div className="flex flex-col gap-3">
-          <canvas
-            className="w-full max-w-[1200px] cursor-pointer rounded-md border border-white/10"
-            onClick={() => set("seed", Math.floor(Math.random() * 1_000_000))}
-            ref={canvas}
-            style={{ aspectRatio: `${W} / ${H}` }}
-          />
+          <div className="relative w-full max-w-[1200px]">
+            <canvas
+              className="block w-full cursor-pointer rounded-md border border-white/10"
+              onClick={() => set("seed", Math.floor(Math.random() * 1_000_000))}
+              ref={canvas}
+              style={{
+                aspectRatio: `${FORMATS[preview].w} / ${FORMATS[preview].h}`,
+              }}
+            />
+            <canvas
+              aria-hidden
+              className="pointer-events-none absolute inset-0 h-full w-full rounded-md"
+              ref={overlay}
+            />
+          </div>
           <p className="text-[oklch(0.55_0_0)]">
-            seed {config.seed} · click the canvas for a new one · 1200×630
+            seed {config.seed} · click the canvas for a new one ·{" "}
+            {FORMATS[preview].label}
+          </p>
+          <p className="text-[oklch(0.55_0_0)]">
+            media kit shots · click to preview and tune · saving under a
+            shot&apos;s name replaces it
           </p>
           <div className="flex flex-wrap gap-2">
-            {saved.map((s) => (
-              <button
-                className="rounded border border-white/15 px-2 py-1 hover:bg-white/10"
-                key={s.name}
-                onClick={() => {
-                  setConfig({ ...DEFAULTS, ...s.config });
-                  setName(s.name);
-                }}
-                type="button"
-              >
-                {s.name}
-              </button>
-            ))}
+            {kitSources(saved).map((s) => {
+              const isSaved = saved.some((x) => x.name === s.name);
+              return (
+                <button
+                  className={`rounded px-2 py-1 hover:bg-white/10 ${name === s.name ? "border border-white/60" : "border border-white/15"}`}
+                  key={s.name}
+                  onClick={() => {
+                    setConfig(s.config);
+                    setName(s.name);
+                  }}
+                  type="button"
+                >
+                  {s.name}
+                  {isSaved ? (
+                    <span className="ml-1 text-[oklch(0.65_0.1_150)]">●</span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
           <p className="text-[oklch(0.65_0.1_150)]">{status}</p>
         </div>
@@ -586,6 +832,19 @@ export function OgLab() {
                 type="button"
               >
                 {m}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-[oklch(0.55_0_0)]">frame</span>
+            {FRAMES.map((f) => (
+              <button
+                className={`rounded px-2 py-1 ${config.frame === f ? "bg-white text-black" : "border border-white/15"}`}
+                key={f}
+                onClick={() => set("frame", f)}
+                type="button"
+              >
+                {f}
               </button>
             ))}
           </div>
@@ -648,6 +907,47 @@ export function OgLab() {
               type="button"
             >
               Record og:video
+            </button>
+          </div>
+          <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[oklch(0.55_0_0)]">size</span>
+              {(["og", "4:3", "both"] as const).map((f) => (
+                <button
+                  className={`rounded px-2 py-1 ${format === f ? "bg-white text-black" : "border border-white/15"}`}
+                  key={f}
+                  onClick={() => setFormat(f)}
+                  type="button"
+                >
+                  {f === "both" ? "both" : FORMATS[f].label}
+                </button>
+              ))}
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="flex justify-between">
+                media kit · variations per saved config
+                <span className="text-[oklch(0.55_0_0)]">{variations}</span>
+              </span>
+              <input
+                max={6}
+                min={1}
+                onChange={(e) => setVariations(Number(e.target.value))}
+                step={1}
+                type="range"
+                value={variations}
+              />
+            </label>
+            <button
+              className="rounded bg-[oklch(0.55_0.22_285)] px-3 py-2 text-white disabled:opacity-40"
+              disabled={recording || !field}
+              onClick={exportKit}
+              type="button"
+            >
+              Export media kit ·{" "}
+              {kitSources(saved).length *
+                variations *
+                (format === "both" ? 2 : 1)}{" "}
+              images
             </button>
           </div>
         </div>
