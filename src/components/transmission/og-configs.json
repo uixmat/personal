@@ -1,0 +1,160 @@
+[
+  {
+    "name": "grid",
+    "config": {
+      "mode": "grid",
+      "seed": 1,
+      "text": "I'm Matt.",
+      "caption": "uixmat.dev",
+      "scatter": 0.06,
+      "focus": 0,
+      "aperture": 0.022,
+      "bloom": 0.8,
+      "haze": 0.6,
+      "grain": 0.045,
+      "glitch": 0,
+      "scale": 1,
+      "time": 12,
+      "camX": 0,
+      "camY": 0,
+      "yaw": 0.35,
+      "progress": 1
+    }
+  },
+  {
+    "name": "describe",
+    "config": {
+      "mode": "line",
+      "seed": 1,
+      "text": "Describe the problem.",
+      "caption": "uixmat.dev",
+      "scatter": 0.06,
+      "focus": 0,
+      "aperture": 0.022,
+      "bloom": 0.8,
+      "haze": 0.6,
+      "grain": 0.045,
+      "glitch": 0,
+      "scale": 1,
+      "time": 12,
+      "camX": 0,
+      "camY": 0,
+      "yaw": 0.35,
+      "progress": 1
+    }
+  },
+  {
+    "name": "vihren",
+    "config": {
+      "mode": "vihren",
+      "seed": 1,
+      "text": "Describe the problem.",
+      "caption": "uixmat.dev",
+      "scatter": 0.06,
+      "focus": 0,
+      "aperture": 0.022,
+      "bloom": 0.8,
+      "haze": 0.6,
+      "grain": 0.045,
+      "glitch": 0,
+      "scale": 1,
+      "time": 12,
+      "camX": 0,
+      "camY": 0,
+      "yaw": 0.35,
+      "progress": 1
+    }
+  },
+  {
+    "name": "portrait",
+    "config": {
+      "mode": "portrait",
+      "seed": 1,
+      "text": "Describe the problem.",
+      "caption": "uixmat.dev",
+      "scatter": 0.06,
+      "focus": 0,
+      "aperture": 0.022,
+      "bloom": 0.8,
+      "haze": 0.6,
+      "grain": 0.045,
+      "glitch": 0,
+      "scale": 1,
+      "time": 12,
+      "camX": 0,
+      "camY": 0,
+      "yaw": 0.35,
+      "progress": 1
+    }
+  },
+  {
+    "name": "x",
+    "config": {
+      "mode": "x",
+      "seed": 1,
+      "text": "Describe the problem.",
+      "caption": "uixmat.dev",
+      "scatter": 0.06,
+      "focus": 0,
+      "aperture": 0.022,
+      "bloom": 0.8,
+      "haze": 0.6,
+      "grain": 0.045,
+      "glitch": 0,
+      "scale": 1,
+      "time": 12,
+      "camX": 0,
+      "camY": 0,
+      "yaw": 0.35,
+      "progress": 1
+    }
+  },
+  {
+    "name": "snow",
+    "config": {
+      "mode": "snow",
+      "seed": 1,
+      "text": "Describe the problem.",
+      "caption": "uixmat.dev",
+      "scatter": 0.06,
+      "focus": 0,
+      "aperture": 0.022,
+      "bloom": 0.8,
+      "haze": 0.6,
+      "grain": 0.045,
+      "glitch": 0,
+      "scale": 1,
+      "time": 12,
+      "camX": 0,
+      "camY": 0,
+      "yaw": 0.35,
+      "progress": 1
+    }
+  },
+  {
+    "name": "home",
+    "config": {
+      "mode": "loop",
+      "seed": 1,
+      "text": "I'm Matt.",
+      "caption": "uixmat.dev",
+      "scatter": 0.06,
+      "focus": 30,
+      "aperture": 0.044,
+      "bloom": 0.8,
+      "haze": 1.25,
+      "grain": 0.045,
+      "glitch": 0,
+      "scale": 1,
+      "time": 7,
+      "camX": -0.5,
+      "camY": 0,
+      "yaw": -1.2,
+      "progress": 0.89,
+      "ridge": -190,
+      "ridgeY": -155,
+      "sway": 1,
+      "loop": 7
+    }
+  }
+]

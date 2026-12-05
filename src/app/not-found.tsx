@@ -1,35 +1,21 @@
 import Link from "next/link";
-import { Nav } from "@/components/home/nav";
-import { Footer } from "@/components/site/footer";
 
+/** Off the dial: a quiet dead air page that tunes back home. */
 export default function NotFound() {
   return (
-    <>
-      <Nav />
-      <main className="mx-auto flex min-h-[70dvh] max-w-[1120px] flex-col justify-center gap-6 px-6 pt-36 pb-32 md:px-10">
-        <p className="text-ink-3 font-mono text-xs">404</p>
-        <h1 className="text-5xl font-black tracking-[-0.04em] md:text-6xl">
-          Nothing here.
-        </h1>
-        <p className="text-ink-2 max-w-[44ch] font-serif text-xl">
-          That page doesn&apos;t exist. Try the{" "}
-          <Link
-            className="text-ink decoration-ink-3/50 hover:decoration-ink underline underline-offset-4"
-            href="/"
-          >
-            home page
-          </Link>{" "}
-          or the{" "}
-          <Link
-            className="text-ink decoration-ink-3/50 hover:decoration-ink underline underline-offset-4"
-            href="/writing"
-          >
-            writing index
-          </Link>
-          .
-        </p>
-      </main>
-      <Footer />
-    </>
+    <main className="fixed inset-0 flex flex-col items-center justify-center gap-6 px-6 text-center">
+      <p className="font-mono text-[11px] text-[oklch(0.55_0_0)]">
+        404 · no carrier
+      </p>
+      <h1 className="text-[clamp(2.5rem,6vw,4.5rem)] font-semibold tracking-[-0.04em] text-[oklch(0.96_0_0)]">
+        Signal lost.
+      </h1>
+      <Link
+        className="font-mono text-[12px] text-[oklch(0.7_0_0)] underline decoration-[oklch(1_0_0/0.25)] underline-offset-4 transition-colors hover:text-[oklch(0.96_0_0)]"
+        href="/"
+      >
+        Tune back in
+      </Link>
+    </main>
   );
 }

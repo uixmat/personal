@@ -1,16 +1,13 @@
 import type { MetadataRoute } from "next";
 import { site } from "@/lib/site";
-import { getPosts } from "@/lib/writing";
 
-export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const posts = await getPosts();
+export default function sitemap(): MetadataRoute.Sitemap {
   return [
     { url: site.url, changeFrequency: "weekly", priority: 1 },
-    { url: `${site.url}/writing`, changeFrequency: "weekly", priority: 0.8 },
-    ...posts.map((p) => ({
-      url: `${site.url}/writing/${p.slug}`,
-      lastModified: p.date,
-      priority: 0.6,
+    ...["grid", "describe", "vihren"].map((station) => ({
+      url: `${site.url}/${station}`,
+      changeFrequency: "monthly" as const,
+      priority: 0.7,
     })),
   ];
 }

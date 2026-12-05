@@ -1,24 +1,25 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { markdownRewrite } from "@/lib/agent";
+
+const STATIONS = new Set(["/", "/grid", "/describe", "/vihren"]);
 
 /**
- * Markdown content negotiation. `Accept: text/markdown` (or a `.md` URL) is
- * rewritten to the `/md` route handler; everything else passes through. Both
- * branches send `Vary: Accept`, since one URL now has two representations.
+ * Only the stations exist. The transmission's shell streams before the page
+ * can call notFound(), which would leave the status at 200, so unknown paths
+ * get a real 404 here instead.
  */
 export function proxy(request: NextRequest) {
-  const target = markdownRewrite(
-    request.nextUrl.pathname,
-    request.headers.get("accept")
-  );
-  const response = target
-    ? NextResponse.rewrite(new URL(target, request.url))
-    : NextResponse.next();
-  response.headers.append("Vary", "Accept");
-  return response;
+  const path = request.nextUrl.pathname.replace(/(.)\/$/, "$1");
+  if (STATIONS.has(path)) {
+    return NextResponse.next();
+  }
+  return NextResponse.rewrite(new URL("/_not-found", request.url), {
+    status: 404,
+  });
 }
 
 export const config = {
-  // Pages only: skip Next internals and files with an extension, except `.md`.
-  matcher: ["/((?!_next/|.*\\.(?!md$)[^/]+$).*)"],
+  // Pages only: skip Next internals, API routes, the dev lab and real files.
+  matcher: [
+    "/((?!_next/|api/|lab/|.*\\.(?:png|jpg|svg|ico|txt|xml|json|mp3|mp4|f32|u16)$).*)",
+  ],
 };
